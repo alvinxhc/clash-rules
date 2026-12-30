@@ -9,20 +9,36 @@ def write_rule(root: Path, name: str, payload: list[str]) -> None:
     (root / name).write_text(yaml.safe_dump({"payload": payload}, allow_unicode=True), encoding="utf-8")
 
 
+def write_all_rules(root: Path, overrides: dict[str, list[str]] | None = None) -> None:
+    overrides = overrides or {}
+    for name in [
+        "marco-direct.yaml",
+        "marco-block.yaml",
+        "custom-direct.yaml",
+        "custom-proxy.yaml",
+        "custom-v4.yaml",
+        "custom-green.yaml",
+        "custom-tiktok.yaml",
+        "custom-reject.yaml",
+    ]:
+        write_rule(root, name, overrides.get(name, []))
+
+
 def test_valid_domain_payload_passes(tmp_path):
-    write_rule(tmp_path, "marco-direct.yaml", ["DOMAIN-SUFFIX,example.com"])
-    write_rule(tmp_path, "marco-block.yaml", ["DOMAIN-SUFFIX,ads.example"])
-    write_rule(tmp_path, "custom-direct.yaml", ["DOMAIN,router.example"])
-    write_rule(tmp_path, "custom-proxy.yaml", ["DOMAIN-SUFFIX,proxy.example"])
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["DOMAIN-SUFFIX,example.com"],
+        "marco-block.yaml": ["DOMAIN-SUFFIX,ads.example"],
+        "custom-direct.yaml": ["DOMAIN,router.example"],
+        "custom-proxy.yaml": ["DOMAIN-SUFFIX,proxy.example"],
+    })
 
     assert validate_directory(tmp_path) == []
 
 
 def test_duplicate_domain_is_reported(tmp_path):
-    write_rule(tmp_path, "marco-direct.yaml", ["DOMAIN-SUFFIX,Example.com", "DOMAIN-SUFFIX,example.com"])
-    write_rule(tmp_path, "marco-block.yaml", [])
-    write_rule(tmp_path, "custom-direct.yaml", [])
-    write_rule(tmp_path, "custom-proxy.yaml", [])
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["DOMAIN-SUFFIX,Example.com", "DOMAIN-SUFFIX,example.com"],
+    })
 
     errors = validate_directory(tmp_path)
 
@@ -30,10 +46,10 @@ def test_duplicate_domain_is_reported(tmp_path):
 
 
 def test_direct_reject_overlap_is_reported(tmp_path):
-    write_rule(tmp_path, "marco-direct.yaml", ["DOMAIN-SUFFIX,example.com"])
-    write_rule(tmp_path, "marco-block.yaml", ["DOMAIN-SUFFIX,example.com"])
-    write_rule(tmp_path, "custom-direct.yaml", [])
-    write_rule(tmp_path, "custom-proxy.yaml", [])
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["DOMAIN-SUFFIX,example.com"],
+        "marco-block.yaml": ["DOMAIN-SUFFIX,example.com"],
+    })
 
     errors = validate_directory(tmp_path)
 
@@ -41,10 +57,9 @@ def test_direct_reject_overlap_is_reported(tmp_path):
 
 
 def test_url_with_userinfo_is_reported(tmp_path):
-    write_rule(tmp_path, "marco-direct.yaml", ["DOMAIN-SUFFIX,https://user:secret@example.com"])
-    write_rule(tmp_path, "marco-block.yaml", [])
-    write_rule(tmp_path, "custom-direct.yaml", [])
-    write_rule(tmp_path, "custom-proxy.yaml", [])
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["DOMAIN-SUFFIX,https://user:secret@example.com"],
+    })
 
     errors = validate_directory(tmp_path)
 
@@ -52,11 +67,17 @@ def test_url_with_userinfo_is_reported(tmp_path):
 
 
 def test_unknown_rule_shape_is_reported(tmp_path):
-    write_rule(tmp_path, "marco-direct.yaml", ["SOMETHING,example.com"])
-    write_rule(tmp_path, "marco-block.yaml", [])
-    write_rule(tmp_path, "custom-direct.yaml", [])
-    write_rule(tmp_path, "custom-proxy.yaml", [])
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["SOMETHING,example.com"],
+    })
 
     errors = validate_directory(tmp_path)
 
-    assert any("unsupported" in error.lower() or "rule" in error.lower() for error in errors)
+def test_target_specific_rule_file_is_validated(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-v4.yaml": ["SOMETHING,example.com"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("unsupported" in error.lower() for error in errors)

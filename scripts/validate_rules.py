@@ -12,6 +12,10 @@ RULE_FILES = (
     "marco-block.yaml",
     "custom-direct.yaml",
     "custom-proxy.yaml",
+    "custom-v4.yaml",
+    "custom-green.yaml",
+    "custom-tiktok.yaml",
+    "custom-reject.yaml",
 )
 SUPPORTED_KINDS = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6"}
 SENSITIVE_PATTERN = re.compile(
@@ -97,7 +101,7 @@ def validate_directory(root: Path) -> list[str]:
                 all_seen[rule] = filename
 
     direct = set(loaded.get("marco-direct.yaml", [])) | set(loaded.get("custom-direct.yaml", []))
-    blocked = set(loaded.get("marco-block.yaml", []))
+    blocked = set(loaded.get("marco-block.yaml", [])) | set(loaded.get("custom-reject.yaml", []))
     for rule in sorted(direct & blocked):
         errors.append(f"direct/reject overlap: {rule}")
     return errors

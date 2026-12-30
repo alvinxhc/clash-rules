@@ -11,7 +11,13 @@ It contains domain and IP rules only. It does not contain proxy nodes, UUIDs, pa
 | `marco-direct.yaml` | `DIRECT` | Hosts and IPs extracted from the cleaned MarcoMovie playlist and the current TVBox configuration. It includes manifest, key, and segment CDN families. |
 | `marco-block.yaml` | `REJECT` | Hosts and IPs confirmed as fake sources, advertising pools, short video placeholders, or known bad relay pools. |
 | `custom-direct.yaml` | `DIRECT` | User-owned direct-routing entries from the maintained Clash configuration. |
-| `custom-proxy.yaml` | `🌍选择代理` | User-owned entries that need proxy routing. Rules that target a special group such as `Green专线` remain in the main configuration until target-specific providers are introduced. |
+| `custom-v4.yaml` | `🌐v4` | Entries that previously targeted the IPv4 proxy group. |
+| `custom-green.yaml` | `Green专线` | Entries that previously targeted the Green dedicated group. |
+| `custom-tiktok.yaml` | `📱TikTok` | Overseas ByteDance and related service entries. |
+| `custom-proxy.yaml` | `🌍选择代理` | User-owned entries that need the general proxy group. |
+| `custom-reject.yaml` | `⛔广告拦截` | User-owned domain and IP reject entries. |
+
+Special rules that refer to the user's own domains, internal names, VPS node ranges, WireGuard networks, or subscription services remain in the main configuration. Composite rules such as the Google UDP 443 fallback rules also remain in the main configuration because they are not simple domain payloads.
 
 ## MarcoMovie direct evidence
 
@@ -31,7 +37,11 @@ The raw files are available at:
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/marco-direct.yaml
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/marco-block.yaml
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-direct.yaml
+https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-v4.yaml
+https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-green.yaml
+https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-tiktok.yaml
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-proxy.yaml
+https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-reject.yaml
 ```
 
 Rules were first assembled on 2026-12-30. Every future change should include its source and verification result in the commit message or this document.

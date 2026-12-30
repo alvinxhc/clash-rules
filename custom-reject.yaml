@@ -1,0 +1,6 @@
+payload:
+  - 'DOMAIN-SUFFIX,fxltsbl.com'
+  - 'DOMAIN,dm.wo.com.cn'
+  - 'IP-CIDR,117.134.71.39/32,no-resolve'
+  - 'IP-CIDR,117.161.2.7/32,no-resolve'
+  - 'IP-CIDR6,2409:8080:3824:f70d::1:8/128,no-resolve'
