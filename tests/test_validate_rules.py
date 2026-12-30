@@ -73,6 +73,8 @@ def test_unknown_rule_shape_is_reported(tmp_path):
 
     errors = validate_directory(tmp_path)
 
+    assert any("unsupported" in error.lower() for error in errors)
+
 def test_target_specific_rule_file_is_validated(tmp_path):
     write_all_rules(tmp_path, {
         "custom-v4.yaml": ["SOMETHING,example.com"],
@@ -80,4 +82,32 @@ def test_target_specific_rule_file_is_validated(tmp_path):
 
     errors = validate_directory(tmp_path)
 
-    assert any("unsupported" in error.lower() for error in errors)
+def test_invalid_ip_cidr_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["IP-CIDR,999.999.999.999/32,no-resolve"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("invalid ip" in error.lower() or "cidr" in error.lower() for error in errors)
+
+
+def test_unlabeled_uuid_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["DOMAIN,550e8400-e29b-41d4-a716-446655440000"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_semantic_domain_overlap_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "marco-direct.yaml": ["DOMAIN-SUFFIX,example.com"],
+        "marco-block.yaml": ["DOMAIN,ads.example.com"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("overlap" in error.lower() for error in errors)

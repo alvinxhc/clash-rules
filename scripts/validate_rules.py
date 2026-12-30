@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import re
 import sys
 from pathlib import Path
@@ -18,6 +19,10 @@ RULE_FILES = (
     "custom-reject.yaml",
 )
 SUPPORTED_KINDS = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6"}
+UUID_PATTERN = re.compile(
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
 SENSITIVE_PATTERN = re.compile(
     r"(?:-----BEGIN|(?:uuid|password|private[-_ ]?key|secret|token)\s*[:=]|https?://[^\s/]+:[^\s/@]+@)",
     re.IGNORECASE,
@@ -33,7 +38,7 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
     if not isinstance(rule, str) or not rule.strip():
         return None, f"{location}: rule must be a non-empty string"
     value = rule.strip()
-    if SENSITIVE_PATTERN.search(value):
+    if SENSITIVE_PATTERN.search(value) or UUID_PATTERN.search(value):
         return None, f"{location}: possible credential or secret found"
     parts = [part.strip() for part in value.split(",")]
     kind = parts[0].upper()
@@ -45,11 +50,22 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
     if kind.startswith("DOMAIN"):
         if "/" in target or "://" in target or "@" in target:
             return None, f"{location}: invalid domain value {target!r}"
-        if kind == "DOMAIN-SUFFIX" and target.startswith("."):
-            return None, f"{location}: suffix must not start with a dot"
+        if kind == "DOMAIN-KEYWORD":
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", target):
+                return None, f"{location}: invalid domain keyword {target!r}"
+        elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+", target):
+            return None, f"{location}: invalid domain value {target!r}"
     else:
-        if "/" not in target:
-            return None, f"{location}: IP rule must include a CIDR suffix"
+        if len(parts) > 3 or (len(parts) == 3 and parts[2].lower() != "no-resolve"):
+            return None, f"{location}: unsupported IP rule option"
+        try:
+            network = ipaddress.ip_network(target, strict=False)
+        except ValueError:
+            return None, f"{location}: invalid IP CIDR {target!r}"
+        if kind == "IP-CIDR" and network.version != 4:
+            return None, f"{location}: IP-CIDR requires an IPv4 network"
+        if kind == "IP-CIDR6" and network.version != 6:
+            return None, f"{location}: IP-CIDR6 requires an IPv6 network"
     return f"{kind},{target.lower()}", None
 
 
@@ -80,6 +96,41 @@ def _load_file(path: Path) -> tuple[list[str], list[str]]:
     return normalized, errors
 
 
+def _rule_overlap(left: str, right: str) -> bool:
+    left_kind, left_value = left.split(",", 1)
+    right_kind, right_value = right.split(",", 1)
+    domain_kinds = {"DOMAIN", "DOMAIN-SUFFIX"}
+    if left_kind in domain_kinds and right_kind in domain_kinds:
+        if left_kind == "DOMAIN-SUFFIX" and right_kind == "DOMAIN-SUFFIX":
+            return left_value == right_value or left_value.endswith("." + right_value) or right_value.endswith("." + left_value)
+        if left_kind == "DOMAIN-SUFFIX":
+            return right_value == left_value or right_value.endswith("." + left_value)
+        if right_kind == "DOMAIN-SUFFIX":
+            return left_value == right_value or left_value.endswith("." + right_value)
+        return left_value == right_value
+    if left_kind.startswith("IP-CIDR") and right_kind.startswith("IP-CIDR"):
+        try:
+            return ipaddress.ip_network(left_value, strict=False).overlaps(ipaddress.ip_network(right_value, strict=False))
+        except ValueError:
+            return False
+    return False
+
+
+def _scan_repository_secrets(root: Path) -> list[str]:
+    errors: list[str] = []
+    extensions = {".yaml", ".yml", ".json", ".txt", ".md"}
+    for path in root.rglob("*"):
+        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in extensions:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if SENSITIVE_PATTERN.search(text) or UUID_PATTERN.search(text):
+            errors.append(f"{path.relative_to(root)}: possible credential or secret found")
+    return errors
+
+
 def validate_directory(root: Path) -> list[str]:
     root = Path(root)
     errors: list[str] = []
@@ -102,8 +153,11 @@ def validate_directory(root: Path) -> list[str]:
 
     direct = set(loaded.get("marco-direct.yaml", [])) | set(loaded.get("custom-direct.yaml", []))
     blocked = set(loaded.get("marco-block.yaml", [])) | set(loaded.get("custom-reject.yaml", []))
-    for rule in sorted(direct & blocked):
-        errors.append(f"direct/reject overlap: {rule}")
+    for left in sorted(direct):
+        for right in sorted(blocked):
+            if _rule_overlap(left, right):
+                errors.append(f"direct/reject overlap: {left} vs {right}")
+    errors.extend(_scan_repository_secrets(root))
     return errors
 
 
