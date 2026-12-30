@@ -11,9 +11,9 @@ It contains domain and IP rules only. It does not contain proxy nodes, UUIDs, pa
 | `marco-direct.yaml` | `DIRECT` | Hosts and IPs extracted from the cleaned MarcoMovie playlist and the current TVBox configuration. It includes manifest, key, and segment CDN families. |
 | `marco-block.yaml` | `REJECT` | Hosts and IPs confirmed as fake sources, advertising pools, short video placeholders, or known bad relay pools. |
 | `custom-direct.yaml` | `DIRECT` | User-owned direct-routing entries from the maintained Clash configuration. |
-| `custom-v4.yaml` | `🌐v4` | Entries that previously targeted the IPv4 proxy group. |
-| `custom-green.yaml` | `Green专线` | Entries that previously targeted the Green dedicated group. |
-| `custom-tiktok.yaml` | `📱TikTok` | Overseas ByteDance and related service entries. |
+| `custom-v4.yaml` | `🌐v4` on `clash-all.yaml`, `🔱自动选择` on the older local profiles | Entries that previously targeted the IPv4 proxy group. |
+| `custom-green.yaml` | `Green专线` where that group exists | Entries that previously targeted the Green dedicated group. |
+| `custom-tiktok.yaml` | `🎵TikTok` on `clash-all.yaml`, `📱TikTok解锁` on the older local profiles | Overseas ByteDance and related service entries. |
 | `custom-proxy.yaml` | `🌍选择代理` | User-owned entries that need the general proxy group. |
 | `custom-reject.yaml` | `⛔广告拦截` | User-owned domain and IP reject entries. |
 

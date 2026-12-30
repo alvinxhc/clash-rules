@@ -29,10 +29,6 @@ SENSITIVE_PATTERN = re.compile(
 )
 
 
-def _normalized_rule(rule: str) -> str:
-    return re.sub(r"\s+", "", rule).lower()
-
-
 def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str | None]:
     location = f"{path.name}[{index}]"
     if not isinstance(rule, str) or not rule.strip():
