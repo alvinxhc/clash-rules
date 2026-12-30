@@ -82,6 +82,8 @@ def test_target_specific_rule_file_is_validated(tmp_path):
 
     errors = validate_directory(tmp_path)
 
+    assert any("unsupported" in error.lower() for error in errors)
+
 def test_invalid_ip_cidr_is_reported(tmp_path):
     write_all_rules(tmp_path, {
         "marco-direct.yaml": ["IP-CIDR,999.999.999.999/32,no-resolve"],
@@ -111,3 +113,55 @@ def test_semantic_domain_overlap_is_reported(tmp_path):
     errors = validate_directory(tmp_path)
 
     assert any("overlap" in error.lower() for error in errors)
+
+
+def test_domain_rule_extra_field_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["DOMAIN,example.com,unexpected"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("field" in error.lower() or "option" in error.lower() for error in errors)
+
+
+def test_ip_rule_requires_explicit_prefix(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["IP-CIDR,192.0.2.1,no-resolve"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("cidr" in error.lower() or "prefix" in error.lower() for error in errors)
+
+
+def test_keyword_domain_overlap_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["DOMAIN-KEYWORD,stream"],
+        "custom-reject.yaml": ["DOMAIN,stream.example.com"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("overlap" in error.lower() for error in errors)
+
+
+def test_mixed_ip_overlap_does_not_crash(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["IP-CIDR,192.0.2.0/24,no-resolve"],
+        "custom-reject.yaml": ["IP-CIDR6,2001:db8::/32,no-resolve"],
+    })
+
+    assert validate_directory(tmp_path) == []
+
+
+def test_subscription_token_url_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    (tmp_path / "notes.txt").write_text(
+        "https://example.com/sub/abcdef0123456789abcdef0123456789abcdef0123456789/rules.yaml\\n",
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)

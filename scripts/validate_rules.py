@@ -20,11 +20,11 @@ RULE_FILES = (
 )
 SUPPORTED_KINDS = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6"}
 UUID_PATTERN = re.compile(
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
     re.IGNORECASE,
 )
 SENSITIVE_PATTERN = re.compile(
-    r"(?:-----BEGIN|(?:uuid|password|private[-_ ]?key|secret|token)\s*[:=]|https?://[^\s/]+:[^\s/@]+@)",
+    r"(?:-----BEGIN|(?:uuid|password|private[-_ ]?key|secret|token)\s*[:=]|https?://[^\s/]+:[^\s/@]+@|https?://[^\s/]+/(?:sub|subscription|token|secret)/[A-Za-z0-9_-]{24,})",
     re.IGNORECASE,
 )
 
@@ -48,6 +48,8 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
         return None, f"{location}: missing rule value"
     target = parts[1]
     if kind.startswith("DOMAIN"):
+        if len(parts) != 2:
+            return None, f"{location}: domain rule has unexpected fields"
         if "/" in target or "://" in target or "@" in target:
             return None, f"{location}: invalid domain value {target!r}"
         if kind == "DOMAIN-KEYWORD":
@@ -56,6 +58,8 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
         elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+", target):
             return None, f"{location}: invalid domain value {target!r}"
     else:
+        if "/" not in target:
+            return None, f"{location}: IP rule requires an explicit CIDR prefix"
         if len(parts) > 3 or (len(parts) == 3 and parts[2].lower() != "no-resolve"):
             return None, f"{location}: unsupported IP rule option"
         try:
@@ -99,8 +103,14 @@ def _load_file(path: Path) -> tuple[list[str], list[str]]:
 def _rule_overlap(left: str, right: str) -> bool:
     left_kind, left_value = left.split(",", 1)
     right_kind, right_value = right.split(",", 1)
-    domain_kinds = {"DOMAIN", "DOMAIN-SUFFIX"}
+    domain_kinds = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD"}
     if left_kind in domain_kinds and right_kind in domain_kinds:
+        if left_kind == "DOMAIN-KEYWORD" and right_kind == "DOMAIN-KEYWORD":
+            return left_value in right_value or right_value in left_value
+        if left_kind == "DOMAIN-KEYWORD":
+            return left_value in right_value
+        if right_kind == "DOMAIN-KEYWORD":
+            return right_value in left_value
         if left_kind == "DOMAIN-SUFFIX" and right_kind == "DOMAIN-SUFFIX":
             return left_value == right_value or left_value.endswith("." + right_value) or right_value.endswith("." + left_value)
         if left_kind == "DOMAIN-SUFFIX":
@@ -111,7 +121,7 @@ def _rule_overlap(left: str, right: str) -> bool:
     if left_kind.startswith("IP-CIDR") and right_kind.startswith("IP-CIDR"):
         try:
             return ipaddress.ip_network(left_value, strict=False).overlaps(ipaddress.ip_network(right_value, strict=False))
-        except ValueError:
+        except (ValueError, TypeError):
             return False
     return False
 
