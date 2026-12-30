@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+from typing import Iterable
+
+import yaml
+
+RULE_FILES = (
+    "marco-direct.yaml",
+    "marco-block.yaml",
+    "custom-direct.yaml",
+    "custom-proxy.yaml",
+)
+SUPPORTED_KINDS = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6"}
+SENSITIVE_PATTERN = re.compile(
+    r"(?:-----BEGIN|(?:uuid|password|private[-_ ]?key|secret|token)\s*[:=]|https?://[^\s/]+:[^\s/@]+@)",
+    re.IGNORECASE,
+)
+
+
+def _normalized_rule(rule: str) -> str:
+    return re.sub(r"\s+", "", rule).lower()
+
+
+def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str | None]:
+    location = f"{path.name}[{index}]"
+    if not isinstance(rule, str) or not rule.strip():
+        return None, f"{location}: rule must be a non-empty string"
+    value = rule.strip()
+    if SENSITIVE_PATTERN.search(value):
+        return None, f"{location}: possible credential or secret found"
+    parts = [part.strip() for part in value.split(",")]
+    kind = parts[0].upper()
+    if kind not in SUPPORTED_KINDS:
+        return None, f"{location}: unsupported rule kind {kind!r}"
+    if len(parts) < 2 or not parts[1]:
+        return None, f"{location}: missing rule value"
+    target = parts[1]
+    if kind.startswith("DOMAIN"):
+        if "/" in target or "://" in target or "@" in target:
+            return None, f"{location}: invalid domain value {target!r}"
+        if kind == "DOMAIN-SUFFIX" and target.startswith("."):
+            return None, f"{location}: suffix must not start with a dot"
+    else:
+        if "/" not in target:
+            return None, f"{location}: IP rule must include a CIDR suffix"
+    return f"{kind},{target.lower()}", None
+
+
+def _load_file(path: Path) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        return [], [f"{path.name}: cannot parse YAML: {exc}"]
+    if not isinstance(data, dict) or set(data) != {"payload"}:
+        errors.append(f"{path.name}: top level must contain only payload")
+        return [], errors
+    payload = data.get("payload")
+    if not isinstance(payload, list):
+        return [], [f"{path.name}: payload must be a list"]
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for index, rule in enumerate(payload):
+        key, error = _validate_rule(rule, path, index)
+        if error:
+            errors.append(error)
+            continue
+        assert key is not None
+        if key in seen:
+            errors.append(f"{path.name}[{index}]: duplicate rule {key}")
+        seen.add(key)
+        normalized.append(key)
+    return normalized, errors
+
+
+def validate_directory(root: Path) -> list[str]:
+    root = Path(root)
+    errors: list[str] = []
+    loaded: dict[str, list[str]] = {}
+    all_seen: dict[str, str] = {}
+    for filename in RULE_FILES:
+        path = root / filename
+        if not path.is_file():
+            errors.append(f"{filename}: file is missing")
+            continue
+        rules, file_errors = _load_file(path)
+        errors.extend(file_errors)
+        loaded[filename] = rules
+        for rule in rules:
+            previous = all_seen.get(rule)
+            if previous and previous != filename:
+                errors.append(f"duplicate rule across files: {rule} in {previous} and {filename}")
+            else:
+                all_seen[rule] = filename
+
+    direct = set(loaded.get("marco-direct.yaml", [])) | set(loaded.get("custom-direct.yaml", []))
+    blocked = set(loaded.get("marco-block.yaml", []))
+    for rule in sorted(direct & blocked):
+        errors.append(f"direct/reject overlap: {rule}")
+    return errors
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    args = list(argv if argv is not None else sys.argv[1:])
+    root = Path(args[0]) if args else Path(".")
+    errors = validate_directory(root)
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        return 1
+    print(f"validated {len(RULE_FILES)} rule files")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
