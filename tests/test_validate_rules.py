@@ -160,8 +160,8 @@ def test_keyword_suffix_overlap_is_reported(tmp_path):
 
 def test_mixed_ip_overlap_does_not_crash(tmp_path):
     write_all_rules(tmp_path, {
-        "custom-direct.yaml": ["IP-CIDR,192.0.2.0/24,no-resolve"],
-        "custom-reject.yaml": ["IP-CIDR6,2001:db8::/32,no-resolve"],
+        "custom-direct.yaml": ["IP-CIDR,8.8.8.0/24,no-resolve"],
+        "custom-reject.yaml": ["IP-CIDR6,2001:4860::/32,no-resolve"],
     })
 
     assert validate_directory(tmp_path) == []
@@ -178,6 +178,109 @@ def test_quoted_json_secret_key_is_reported(tmp_path):
     errors = validate_directory(tmp_path)
 
     assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_proxy_uri_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    scheme = "tro" + "jan"
+    (tmp_path / "proxy.txt").write_text(
+        scheme + "://secret@example.com:443\n",
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_dotenv_secret_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    key = "pass" + "word"
+    (tmp_path / ".env").write_text(key + "=example-secret\n", encoding="utf-8")
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_pem_private_key_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    marker = "-" * 5 + "BEGIN"
+    (tmp_path / "private.pem").write_text(marker + " PRIVATE KEY-----\n", encoding="utf-8")
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_query_token_url_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    parameter = "auth" + "_key"
+    (tmp_path / "media.txt").write_text(
+        "https://example.com/stream?" + parameter + "=" + "abcdef0123456789" + "\n",
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_private_domain_rule_is_rejected(tmp_path):
+    private_domain = "db" + "." + "internal"
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["DOMAIN," + private_domain],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("private endpoint" in error.lower() for error in errors)
+
+
+def test_private_ip_rule_is_rejected(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["IP-CIDR," + "192" + ".168.1.0/24,no-resolve"],
+    })
+
+    errors = validate_directory(tmp_path)
+
+    assert any("private endpoint" in error.lower() for error in errors)
+
+
+def test_private_endpoint_in_text_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    hostname = "db" + "." + "internal"
+    (tmp_path / "notes.md").write_text("backend=" + hostname + "\n", encoding="utf-8")
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "private endpoint" in error.lower() for error in errors)
+
+
+def test_cookie_value_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    field = "Cookie"
+    (tmp_path / "headers.txt").write_text(
+        field + ": session=" + "abcdef0123456789" + "\n",
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
+def test_malformed_yaml_diagnostic_is_sanitized(tmp_path):
+    write_all_rules(tmp_path)
+    sample_value = "real-" + "secret-value"
+    (tmp_path / "broken.yaml").write_text(
+        "payload: [\"" + sample_value + "\n",
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert sample_value not in "\n".join(errors)
 
 
 def test_subscription_token_url_is_reported(tmp_path):

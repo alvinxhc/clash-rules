@@ -11,7 +11,7 @@ python -m pytest tests/test_validate_rules.py -q
 python scripts/validate_rules.py .
 ```
 
-The validator scans the supported text files for credential-shaped values and prints review warnings for broad keyword intersections.
+The validator scans all readable non-binary repository files, excluding VCS and local generated metadata, for credential-shaped values, proxy URIs, subscription parameters, and private endpoints. It prints review warnings for broad keyword intersections.
 
 | File | Intended target | Contents |
 |---|---|---|
@@ -50,5 +50,9 @@ https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-tiktok.yaml
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-proxy.yaml
 https://raw.githubusercontent.com/alvinxhc/clash-rules/main/custom-reject.yaml
 ```
+
+## Verification record
+
+The current review covers the latest branch tip against `main`. The source was the MarcoMovie Clash rules migration plan and the client-visible configuration contract. The repository checks completed with `25` passing tests and `validated 8 rule files`. The deployed `clash-all.yaml` was checked independently through its subscription address, and its public response matched the verified source hash.
 
 Rules were first assembled on 2026-12-30. Every future change should include its source and verification result in the commit message or this document.

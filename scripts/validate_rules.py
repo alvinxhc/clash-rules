@@ -24,14 +24,38 @@ UUID_PATTERN = re.compile(
     re.IGNORECASE,
 )
 PEM_MARKER = "-" * 5 + "BEGIN"
+PROXY_SCHEMES = (
+    "trojan", "ss", "ssr", "hysteria", "hysteria2", "socks", "socks5", "socks5h",
+    "snell", "tuic", "shadowtls", "naive", "juicity", "brook", "vless", "vmess",
+    "wireguard", "anytls",
+)
+PROXY_URI_PATTERN = re.compile(
+    rf"(?:{'|'.join(PROXY_SCHEMES)})://[^\s'\"`]+",
+    re.IGNORECASE,
+)
+PRIVATE_DOMAIN_SUFFIXES = tuple(f".{part}" for part in ("lan", "local", "internal"))
+SCAN_IGNORED_DIRS = {".git", ".superpowers", ".pytest_cache", "__pycache__"}
+LOCALHOST_NAME = "".join(("local", "host"))
+PRIVATE_ENDPOINT_PATTERN = re.compile(
+    rf"(?:\b(?:{re.escape(LOCALHOST_NAME)}|127\.\d{{1,3}}(?:\.\d{{1,3}}){{2}}|10\.\d{{1,3}}(?:\.\d{{1,3}}){{2}}|192\.168\.\d{{1,3}}\.\d{{1,3}})\b|\b172\.(?:1[6-9]|2\d|3[01])\.\d{{1,3}}\.\d{{1,3}}\b|(?:{'|'.join(re.escape(suffix) for suffix in PRIVATE_DOMAIN_SUFFIXES)})\b)",
+    re.IGNORECASE,
+)
+COOKIE_PATTERN = re.compile(
+    r"(?:\bcookie\b\s*[:=]\s*[^;\n]{8,}|[?&](?:cookie|session|sid|authorization)=([^&#\s]{8,}))",
+    re.IGNORECASE,
+)
+SENSITIVE_QUERY_PATTERN = re.compile(
+    r"[?&](?:token|sub|api[_-]?key|auth[_-]?key|authkey|authorization|x-amz-signature|x-amz-expires|sign(?:ature)?|sig|expires?|hdntl|hdnea|secret|key)=([^&#\s]{8,})",
+    re.IGNORECASE,
+)
 SENSITIVE_PATTERN = re.compile(
     rf"(?:{re.escape(PEM_MARKER)}|(?:[\"']?(?:uuid|password|private[-_ ]?key|secret|token)[\"']?\s*[:=])|https?://[^\s/]+:[^\s/@]+@|https?://[^\s/]+/(?:sub|subscription|token|secret)/[A-Za-z0-9_-]{{24,}})",
     re.IGNORECASE,
 )
-TEXT_EXTENSIONS = {
-    ".yaml", ".yml", ".json", ".txt", ".md", ".py", ".sh", ".bash", ".js", ".ts",
-    ".toml", ".ini", ".conf", ".cfg", ".xml", ".csv", ".env",
-}
+
+def _is_private_domain(target: str) -> bool:
+    normalized = target.casefold().rstrip(".")
+    return normalized == "".join(("local", "host")) or normalized.endswith(PRIVATE_DOMAIN_SUFFIXES)
 
 
 def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str | None]:
@@ -39,7 +63,9 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
     if not isinstance(rule, str) or not rule.strip():
         return None, f"{location}: rule must be a non-empty string"
     value = rule.strip()
-    if SENSITIVE_PATTERN.search(value) or UUID_PATTERN.search(value):
+    if PRIVATE_ENDPOINT_PATTERN.search(value):
+        return None, f"{location}: private endpoint is not allowed in the public rule repository"
+    if SENSITIVE_PATTERN.search(value) or UUID_PATTERN.search(value) or PROXY_URI_PATTERN.search(value) or SENSITIVE_QUERY_PATTERN.search(value) or COOKIE_PATTERN.search(value):
         return None, f"{location}: possible credential or secret found"
     parts = [part.strip() for part in value.split(",")]
     kind = parts[0].upper()
@@ -53,6 +79,8 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
             return None, f"{location}: domain rule has unexpected fields"
         if "/" in target or "://" in target or "@" in target:
             return None, f"{location}: invalid domain value {target!r}"
+        if _is_private_domain(target) or PRIVATE_ENDPOINT_PATTERN.search(target):
+            return None, f"{location}: private endpoint is not allowed in the public rule repository"
         if kind == "DOMAIN-KEYWORD":
             if not re.fullmatch(r"[A-Za-z0-9._-]+", target):
                 return None, f"{location}: invalid domain keyword {target!r}"
@@ -67,6 +95,8 @@ def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str |
             network = ipaddress.ip_network(target, strict=False)
         except ValueError:
             return None, f"{location}: invalid IP CIDR {target!r}"
+        if network.is_private or network.is_loopback or network.is_link_local:
+            return None, f"{location}: private endpoint is not allowed in the public rule repository"
         if kind == "IP-CIDR" and network.version != 4:
             return None, f"{location}: IP-CIDR requires an IPv4 network"
         if kind == "IP-CIDR6" and network.version != 6:
@@ -79,7 +109,7 @@ def _load_file(path: Path) -> tuple[list[str], list[str]]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        return [], [f"{path.name}: cannot parse YAML: {exc}"]
+        return [], [f"{path.name}: cannot parse YAML ({type(exc).__name__})"]
     if not isinstance(data, dict) or set(data) != {"payload"}:
         errors.append(f"{path.name}: top level must contain only payload")
         return [], errors
@@ -158,19 +188,25 @@ def collect_review_warnings(root: Path) -> list[str]:
 
 def _scan_repository_secrets(root: Path) -> list[str]:
     errors: list[str] = []
+
     for path in root.rglob("*"):
-        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in TEXT_EXTENSIONS:
+        if not path.is_file() or any(part in SCAN_IGNORED_DIRS for part in path.parts):
             continue
         try:
-            if path.stat().st_size > 2_000_000:
-                continue
+            raw = path.read_bytes()
         except OSError:
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        if b"\x00" in raw[:4096]:
             continue
-        if SENSITIVE_PATTERN.search(text) or UUID_PATTERN.search(text):
+        text = raw.decode("utf-8", errors="ignore")
+        if (
+            SENSITIVE_PATTERN.search(text)
+            or UUID_PATTERN.search(text)
+            or PROXY_URI_PATTERN.search(text)
+            or SENSITIVE_QUERY_PATTERN.search(text)
+            or COOKIE_PATTERN.search(text)
+            or PRIVATE_ENDPOINT_PATTERN.search(text)
+        ):
             errors.append(f"{path.relative_to(root)}: possible credential or secret found")
     return errors
 
