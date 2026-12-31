@@ -2,7 +2,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.validate_rules import validate_directory
+from scripts.validate_rules import collect_review_warnings, validate_directory
 
 
 def write_rule(root: Path, name: str, payload: list[str]) -> None:
@@ -58,7 +58,7 @@ def test_direct_reject_overlap_is_reported(tmp_path):
 
 def test_url_with_userinfo_is_reported(tmp_path):
     write_all_rules(tmp_path, {
-        "marco-direct.yaml": ["DOMAIN-SUFFIX,https://user:secret@example.com"],
+        "marco-direct.yaml": ["DOMAIN," + "https://user:" + "secret" + "@example.com"],
     })
 
     errors = validate_directory(tmp_path)
@@ -95,8 +95,9 @@ def test_invalid_ip_cidr_is_reported(tmp_path):
 
 
 def test_unlabeled_uuid_is_reported(tmp_path):
+    value = "550e8400" + "-e29b-41d4-a716-446655440000"
     write_all_rules(tmp_path, {
-        "custom-direct.yaml": ["DOMAIN,550e8400-e29b-41d4-a716-446655440000"],
+        "custom-direct.yaml": ["DOMAIN," + value],
     })
 
     errors = validate_directory(tmp_path)
@@ -146,6 +147,17 @@ def test_keyword_domain_overlap_is_reported(tmp_path):
     assert any("overlap" in error.lower() for error in errors)
 
 
+def test_keyword_suffix_overlap_is_reported(tmp_path):
+    write_all_rules(tmp_path, {
+        "custom-direct.yaml": ["DOMAIN-KEYWORD,stream"],
+        "custom-reject.yaml": ["DOMAIN-SUFFIX,example.com"],
+    })
+
+    warnings = collect_review_warnings(tmp_path)
+
+    assert any("possible" in warning.lower() and "overlap" in warning.lower() for warning in warnings)
+
+
 def test_mixed_ip_overlap_does_not_crash(tmp_path):
     write_all_rules(tmp_path, {
         "custom-direct.yaml": ["IP-CIDR,192.0.2.0/24,no-resolve"],
@@ -155,10 +167,24 @@ def test_mixed_ip_overlap_does_not_crash(tmp_path):
     assert validate_directory(tmp_path) == []
 
 
+def test_quoted_json_secret_key_is_reported(tmp_path):
+    write_all_rules(tmp_path)
+    key = "pass" + "word"
+    (tmp_path / "settings.json").write_text(
+        '{"' + key + '": "example-secret"}\n',
+        encoding="utf-8",
+    )
+
+    errors = validate_directory(tmp_path)
+
+    assert any("credential" in error.lower() or "secret" in error.lower() for error in errors)
+
+
 def test_subscription_token_url_is_reported(tmp_path):
     write_all_rules(tmp_path)
+    token_path = "https://example.com/" + "sub/" + "abcdef0123456789abcdef0123456789abcdef0123456789" + "/rules.yaml\n"
     (tmp_path / "notes.txt").write_text(
-        "https://example.com/sub/abcdef0123456789abcdef0123456789abcdef0123456789/rules.yaml\\n",
+        token_path,
         encoding="utf-8",
     )
 

@@ -2,9 +2,16 @@
 
 This public repository contains user-owned Mihomo rule sets for MarcoMovie and personal traffic routing.
 
-It contains domain and IP rules only. It does not contain proxy nodes, UUIDs, passwords, private keys, subscription tokens, cookies, media files, or playback credentials.
+It contains domain and IP rules only. It does not contain proxy nodes, UUIDs, passwords, private keys, subscription tokens, cookies, media files, or playback credentials. The validator treats exact direct/reject intersections as errors. Broad `DOMAIN-KEYWORD` rules that could intersect reject suffixes, exact domains, or other keyword rules are emitted as review warnings so the intentionally broad `m-team` direct rule remains visible without blocking the repository check.
 
-## Rule files
+Run the checks from the repository root.
+
+```bash
+python -m pytest tests/test_validate_rules.py -q
+python scripts/validate_rules.py .
+```
+
+The validator scans the supported text files for credential-shaped values and prints review warnings for broad keyword intersections.
 
 | File | Intended target | Contents |
 |---|---|---|

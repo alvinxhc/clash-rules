@@ -23,10 +23,15 @@ UUID_PATTERN = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
     re.IGNORECASE,
 )
+PEM_MARKER = "-" * 5 + "BEGIN"
 SENSITIVE_PATTERN = re.compile(
-    r"(?:-----BEGIN|(?:uuid|password|private[-_ ]?key|secret|token)\s*[:=]|https?://[^\s/]+:[^\s/@]+@|https?://[^\s/]+/(?:sub|subscription|token|secret)/[A-Za-z0-9_-]{24,})",
+    rf"(?:{re.escape(PEM_MARKER)}|(?:[\"']?(?:uuid|password|private[-_ ]?key|secret|token)[\"']?\s*[:=])|https?://[^\s/]+:[^\s/@]+@|https?://[^\s/]+/(?:sub|subscription|token|secret)/[A-Za-z0-9_-]{{24,}})",
     re.IGNORECASE,
 )
+TEXT_EXTENSIONS = {
+    ".yaml", ".yml", ".json", ".txt", ".md", ".py", ".sh", ".bash", ".js", ".ts",
+    ".toml", ".ini", ".conf", ".cfg", ".xml", ".csv", ".env",
+}
 
 
 def _validate_rule(rule: str, path: Path, index: int) -> tuple[str | None, str | None]:
@@ -122,11 +127,44 @@ def _rule_overlap(left: str, right: str) -> bool:
     return False
 
 
+def _rule_potential_overlap(left: str, right: str) -> bool:
+    left_kind, _ = left.split(",", 1)
+    right_kind, _ = right.split(",", 1)
+    domain_kinds = {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD"}
+    if left_kind not in domain_kinds or right_kind not in domain_kinds:
+        return False
+    return (
+        (left_kind == "DOMAIN-KEYWORD" and right_kind in {"DOMAIN-SUFFIX", "DOMAIN-KEYWORD"})
+        or (right_kind == "DOMAIN-KEYWORD" and left_kind in {"DOMAIN-SUFFIX", "DOMAIN-KEYWORD"})
+    )
+
+
+def collect_review_warnings(root: Path) -> list[str]:
+    root = Path(root)
+    loaded: dict[str, list[str]] = {}
+    for filename in RULE_FILES:
+        path = root / filename
+        if path.is_file():
+            loaded[filename] = _load_file(path)[0]
+    direct = set(loaded.get("marco-direct.yaml", [])) | set(loaded.get("custom-direct.yaml", []))
+    blocked = set(loaded.get("marco-block.yaml", [])) | set(loaded.get("custom-reject.yaml", []))
+    warnings: list[str] = []
+    for left in sorted(direct):
+        for right in sorted(blocked):
+            if not _rule_overlap(left, right) and _rule_potential_overlap(left, right):
+                warnings.append(f"possible direct/reject overlap: {left} vs {right}")
+    return warnings
+
+
 def _scan_repository_secrets(root: Path) -> list[str]:
     errors: list[str] = []
-    extensions = {".yaml", ".yml", ".json", ".txt", ".md"}
     for path in root.rglob("*"):
-        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in extensions:
+        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in TEXT_EXTENSIONS:
+            continue
+        try:
+            if path.stat().st_size > 2_000_000:
+                continue
+        except OSError:
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -171,10 +209,13 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = list(argv if argv is not None else sys.argv[1:])
     root = Path(args[0]) if args else Path(".")
     errors = validate_directory(root)
+    warnings = collect_review_warnings(root)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     print(f"validated {len(RULE_FILES)} rule files")
     return 0
 
